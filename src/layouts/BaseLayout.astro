@@ -4,8 +4,8 @@ import 'katex/dist/katex.min.css';
 import Icon from '../components/Icon.astro';
 import { siteConfig, navigation } from '../config';
 import { withBase } from '../lib/urls';
-interface Props { title?: string; description?: string; article?: boolean; }
-const { title, description = siteConfig.description, article = false } = Astro.props;
+interface Props { title?: string; description?: string; article?: boolean; noindex?: boolean; }
+const { title, description = siteConfig.description, article = false, noindex = false } = Astro.props;
 const fullTitle = title ? `${title} · ${siteConfig.title}` : `${siteConfig.title} · ${siteConfig.tagline}`;
 const canonical = new URL(Astro.url.pathname, Astro.site);
 const currentPath = Astro.url.pathname;
@@ -25,7 +25,8 @@ const isCurrent = (path: string) => path === '/' ? currentPath === withBase('/')
     <meta property="og:url" content={canonical} />
     <meta property="og:locale" content="zh_CN" />
     <title>{fullTitle}</title>
-    <link rel="canonical" href={canonical} />
+    {!noindex && <link rel="canonical" href={canonical} />}
+    {noindex && <meta name="robots" content="noindex" />}
     <link rel="icon" type="image/svg+xml" href={withBase('favicon.svg')} />
     <link rel="alternate" type="application/rss+xml" title={`${siteConfig.title} RSS`} href={withBase('rss.xml')} />
     <script is:inline>
