@@ -1,6 +1,7 @@
 ---
 import { render } from 'astro:content';
 import BaseLayout from '../../layouts/BaseLayout.astro';
+import NoteDiagrams from '../../components/NoteDiagrams.astro';
 import { getPosts, formatDate, readingMinutes, type Post } from '../../lib/posts';
 import { withBase } from '../../lib/urls';
 import { siteConfig } from '../../config';
@@ -14,4 +15,5 @@ const toc = headings.filter(heading => heading.depth === 2 || heading.depth === 
 ---
 <BaseLayout title={post.data.title} description={post.data.description} article>
   <div class="container"><a class="back-link" href={withBase('blog/')}>返回全部文章</a><div class="article-layout"><article class="article-main"><header class="article-header"><div class="post-meta"><time datetime={post.data.pubDate.toISOString()}>{formatDate(post.data.pubDate)}</time><span aria-hidden="true">·</span><span>{post.data.category}</span><span aria-hidden="true">·</span><span>约 {readingMinutes(post.body)} 分钟</span></div><h1 class="article-title">{post.data.title}</h1><p class="article-description">{post.data.description}</p><div class="topic-list">{post.data.tags.map(tag => <a class="topic-chip" href={`${withBase('blog/')}?tag=${encodeURIComponent(tag)}`}>{tag}</a>)}</div></header><div class="article-body"><Content /></div><footer class="article-footer"><p>写于 {formatDate(post.data.pubDate)} · {siteConfig.author}</p>{post.data.updatedDate && <p>更新于 {formatDate(post.data.updatedDate)}</p>}<a class="text-link" href={withBase('blog/')}>继续阅读其他文章</a></footer></article>{toc.length > 0 && <aside class="article-toc" aria-label="文章目录"><p class="eyebrow">ON THIS PAGE</p><h2>这篇文章</h2><nav class="toc-links">{toc.map(heading => <a href={`#${heading.slug}`} class:list={{ 'toc-sub': heading.depth === 3 }}>{heading.text}</a>)}</nav></aside>}</div></div>
+  <NoteDiagrams />
 </BaseLayout>

@@ -6,6 +6,8 @@ flowerkid 的个人博客，用于积累学习笔记、项目作品和日常随�
 - GitHub 仓库：[flowerkid-1.github.io](https://github.com/flowerkid-1/flowerkid-1.github.io)
 - 栏目：首页、文章、作品、关于。
 
+已配置思源笔记的选定发布体验：完整知识库保存在本地，网站只接收发布清单中的文章及其引用附件。使用方法见 [思源笔记与 flower 联动](docs/siyuan-flower.md)。
+
 ## 文件存在哪里
 
 电脑上的这份项目用于编辑；GitHub 仓库保存上传的源文件和修改记录；GitHub Pages 托管构建后的网页。上线后，访客通过网站地址阅读内容，电脑关机也不影响访问。

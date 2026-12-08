@@ -1,0 +1,252 @@
+<!-- Diagram libraries are bundled locally and requested only by pages that use them. -->
+<script>
+  import type { EChartsOption, EChartsType } from 'echarts';
+
+  type DiagramKind = 'mermaid' | 'echarts';
+  interface Diagram {
+    kind: DiagramKind;
+    source: string;
+    visual: HTMLDivElement;
+    details: HTMLDetailsElement;
+    error: HTMLParagraphElement;
+    chart?: EChartsType;
+    failed: boolean;
+  }
+
+  function languageOf(pre: HTMLPreElement): string {
+    const code = pre.querySelector('code');
+    const named = (pre.dataset.language || pre.getAttribute('lang') || code?.getAttribute('data-language'))?.toLowerCase();
+    if (named === 'mermaid' || named === 'echarts') return named;
+    const classes = `${pre.className} ${code?.className || ''}`;
+    return classes.match(/(?:^|\s)(?:(?:language-|lang-))?(mermaid|echarts)(?:\s|$)/i)?.[1].toLowerCase() || '';
+  }
+
+  const diagrams: Diagram[] = [];
+  for (const pre of document.querySelectorAll<HTMLPreElement>('.article-body pre')) {
+    const kind = languageOf(pre);
+    if ((kind !== 'mermaid' && kind !== 'echarts') || pre.dataset.diagramEnhanced) continue;
+    pre.dataset.diagramEnhanced = 'true';
+
+    const source = (pre.querySelector('code') || pre).textContent || '';
+    const figure = document.createElement('figure');
+    figure.className = `note-diagram note-diagram--${kind}`;
+    const visual = document.createElement('div');
+    visual.className = `note-diagram-visual note-diagram-visual--${kind}`;
+    visual.setAttribute('role', 'img');
+    visual.setAttribute('aria-label', kind === 'mermaid' ? '流程图，可展开源码查看结构。' : '数据图表，可展开源码查看数据。');
+    visual.setAttribute('aria-busy', 'true');
+    const caption = document.createElement('figcaption');
+    caption.className = 'note-diagram-caption';
+    caption.textContent = kind === 'mermaid' ? '流程图 · Mermaid' : '交互图表 · ECharts';
+    const error = document.createElement('p');
+    error.className = 'note-diagram-error';
+    error.setAttribute('role', 'status');
+    error.hidden = true;
+    const details = document.createElement('details');
+    details.className = 'note-diagram-source';
+    const summary = document.createElement('summary');
+    summary.textContent = `查看 ${kind === 'mermaid' ? 'Mermaid' : 'ECharts'} 源码`;
+    details.append(summary);
+    pre.before(figure);
+    details.append(pre);
+    figure.append(visual, caption, error, details);
+    diagrams.push({ kind, source, visual, details, error, failed: false });
+  }
+
+  if (diagrams.length > 0) {
+    const importMermaid = () => import('mermaid').then(module => module.default);
+    const importECharts = () => import('echarts');
+    let mermaidPromise: ReturnType<typeof importMermaid> | undefined;
+    let echartsPromise: ReturnType<typeof importECharts> | undefined;
+    let generation = 0;
+    let renderQueue = Promise.resolve();
+    let resizeFrame = 0;
+    let disposed = false;
+
+    function fail(diagram: Diagram, cause: unknown) {
+      diagram.chart?.dispose();
+      diagram.chart = undefined;
+      diagram.failed = true;
+      diagram.visual.hidden = true;
+      diagram.visual.setAttribute('aria-busy', 'false');
+      diagram.error.hidden = false;
+      const help = diagram.kind === 'echarts' ? 'ECharts 图表需要合法的 JSON 配置。' : '请检查 Mermaid 图表语法。';
+      const reason = cause instanceof Error ? cause.message.slice(0, 180) : '';
+      diagram.error.textContent = `图表暂时无法显示，源码已保留。${help}${reason ? ` ${reason}` : ''}`;
+      diagram.details.open = true;
+    }
+
+    function ready(diagram: Diagram) {
+      diagram.failed = false;
+      diagram.error.hidden = true;
+      diagram.visual.hidden = false;
+      diagram.visual.setAttribute('aria-busy', 'false');
+    }
+
+    async function renderMermaids(theme: string, revision: number) {
+      const selected = diagrams.filter(diagram => diagram.kind === 'mermaid');
+      if (selected.length === 0) return;
+      try {
+        const mermaid = await (mermaidPromise ??= importMermaid());
+        if (disposed || revision !== generation) return;
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: 'strict',
+          theme: theme === 'dark' ? 'dark' : 'neutral',
+          fontFamily: 'Segoe UI, PingFang SC, Microsoft YaHei, sans-serif',
+        });
+
+        for (let index = 0; index < selected.length; index++) {
+          if (disposed || revision !== generation) return;
+          const diagram = selected[index];
+          // Keep temporary rendering and Mermaid error output out of the article.
+          const staging = document.createElement('div');
+          staging.style.cssText = 'position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none;';
+          staging.style.width = `${Math.max(1, diagram.visual.clientWidth)}px`;
+          document.body.append(staging);
+          try {
+            const { svg } = await mermaid.render(`flower-mermaid-${index}-${revision}`, diagram.source, staging);
+            if (disposed || revision !== generation) return;
+            const parsed = new DOMParser().parseFromString(svg, 'image/svg+xml');
+            const rendered = parsed.documentElement;
+            if (rendered.localName !== 'svg' || parsed.querySelector('parsererror')) throw new Error('无法解析生成的 SVG。');
+            const node = document.importNode(rendered, true) as unknown as SVGSVGElement;
+            const box = node.getAttribute('viewBox')?.split(/[\s,]+/).map(Number);
+            const naturalWidth = box?.length === 4 && Number.isFinite(box[2]) ? box[2] : 480;
+            node.style.width = `${Math.min(1200, Math.max(280, naturalWidth))}px`;
+            node.style.maxWidth = 'none';
+            node.style.height = 'auto';
+            node.setAttribute('role', 'img');
+            node.setAttribute('aria-label', 'Mermaid 流程图，详细结构可查看下方源码。');
+            diagram.visual.replaceChildren(node);
+            ready(diagram);
+          } catch (error) {
+            if (!disposed && revision === generation) fail(diagram, error);
+          } finally {
+            staging.remove();
+          }
+        }
+      } catch (error) {
+        if (!disposed && revision === generation) selected.forEach(diagram => fail(diagram, error));
+      }
+    }
+
+    async function renderCharts(theme: string, revision: number) {
+      const selected = diagrams.filter(diagram => diagram.kind === 'echarts');
+      if (selected.length === 0) return;
+      try {
+        const echarts = await (echartsPromise ??= importECharts());
+        if (disposed || revision !== generation) return;
+        for (const diagram of selected) {
+          try {
+            // JSON only: do not execute functions or JavaScript from note content.
+            const parsed: unknown = JSON.parse(diagram.source);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('配置顶层必须是 JSON 对象。');
+            const option = parsed as EChartsOption;
+            diagram.visual.hidden = false;
+            // An initially hidden container will be retried when ResizeObserver sees it.
+            if (diagram.visual.clientWidth < 1 || diagram.visual.clientHeight < 1) continue;
+            diagram.chart?.dispose();
+            diagram.chart = echarts.init(diagram.visual, theme === 'dark' ? 'dark' : undefined, { renderer: 'svg' });
+            diagram.chart.setOption({
+              ...option,
+              backgroundColor: 'transparent',
+              aria: { enabled: true, description: '文章中的数据图表。完整数据可在图表下方展开源码查看。' },
+            });
+            ready(diagram);
+          } catch (error) {
+            if (!disposed && revision === generation) fail(diagram, error);
+          }
+        }
+      } catch (error) {
+        if (!disposed && revision === generation) selected.forEach(diagram => fail(diagram, error));
+      }
+    }
+
+    function scheduleRender() {
+      if (disposed) return;
+      const revision = ++generation;
+      const theme = document.documentElement.dataset.theme || 'light';
+      // Serialize theme changes so Mermaid's global configuration cannot race.
+      renderQueue = renderQueue.catch(() => {}).then(async () => {
+        if (disposed || revision !== generation) return;
+        await Promise.all([renderMermaids(theme, revision), renderCharts(theme, revision)]);
+      });
+    }
+
+    function resizeCharts() {
+      if (disposed || resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        let retry = false;
+        for (const diagram of diagrams) {
+          if (diagram.kind !== 'echarts' || diagram.visual.clientWidth < 1) continue;
+          if (diagram.chart) diagram.chart.resize();
+          else if (!diagram.failed) retry = true;
+        }
+        if (retry) scheduleRender();
+      });
+    }
+
+    const themeObserver = new MutationObserver(scheduleRender);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    const sizeObserver = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(resizeCharts);
+    diagrams.filter(diagram => diagram.kind === 'echarts').forEach(diagram => sizeObserver?.observe(diagram.visual));
+    window.addEventListener('resize', resizeCharts, { passive: true });
+
+    function dispose() {
+      if (disposed) return;
+      disposed = true;
+      generation++;
+      themeObserver.disconnect();
+      sizeObserver?.disconnect();
+      window.removeEventListener('resize', resizeCharts);
+      window.removeEventListener('pagehide', onPageHide);
+      cancelAnimationFrame(resizeFrame);
+      diagrams.forEach(diagram => diagram.chart?.dispose());
+    }
+    function onPageHide(event: PageTransitionEvent) {
+      // A page restored from the browser's back/forward cache keeps its charts.
+      if (!event.persisted) dispose();
+    }
+    window.addEventListener('pagehide', onPageHide);
+    scheduleRender();
+  }
+</script>
+
+<style is:global>
+  .article-body .note-diagram {
+    min-width: 0;
+    max-width: 100%;
+    margin: 1.7em 0;
+    padding: 20px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+  }
+  .note-diagram-visual { width: 100%; min-width: 0; }
+  .note-diagram-visual--mermaid { overflow-x: auto; padding-block: 8px; }
+  .note-diagram-visual--mermaid svg { display: block; margin-inline: auto; }
+  .note-diagram-visual--echarts { height: 320px; overflow: hidden; }
+  .article-body .note-diagram-caption {
+    margin: 12px 0 0;
+    color: var(--text-secondary);
+    font-size: 14px;
+    text-align: left;
+  }
+  .article-body .note-diagram-source {
+    margin: 12px 0 0;
+    padding: 0;
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    background: transparent;
+  }
+  .article-body .note-diagram-source summary { padding-top: 12px; font-size: 14px; }
+  .article-body .note-diagram-source pre { margin-bottom: 0; }
+  .article-body .note-diagram-error { margin: 14px 0 0; color: var(--text-secondary); font-size: 14px; }
+  @media (max-width: 600px) {
+    .article-body .note-diagram { padding: 12px; }
+    .note-diagram-visual--echarts { height: 300px; }
+  }
+</style>

@@ -16,7 +16,10 @@ export default defineConfig({
       remarkPlugins: [remarkMathDelimiters, [remarkMath, { singleDollarTextMath: false }]],
       rehypePlugins: [rehypeKatex],
     }),
-    shikiConfig: { themes: { light: 'github-light', dark: 'github-dark' } },
+    shikiConfig: {
+      themes: { light: 'github-light', dark: 'github-dark' },
+      langAlias: { echarts: 'json' },
+    },
   },
   devToolbar: { enabled: false },
 });
