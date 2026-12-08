@@ -16,6 +16,7 @@ const ACTIONS = `https://github.com/${REPOSITORY}/actions`;
 const ASTRO = path.join(ROOT, 'node_modules/astro/bin/astro.mjs');
 const LOCK = path.join(ROOT, '.qa/siyuan-sync.lock');
 const PENDING = path.join(ROOT, '.qa/siyuan-auto-pending.json');
+const LAST_PUBLICATION = path.join(ROOT, '.qa/siyuan-last-publication.json');
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
 const state = { step: '读取发布清单', exported: false, staged: false, committed: false, pushed: false };
 
@@ -94,6 +95,12 @@ async function savePending(value) {
   await fs.rename(temp, PENDING);
 }
 
+async function recordPublication(commit, articleCount) {
+  const temporary = `${LAST_PUBLICATION}.${process.pid}.tmp`;
+  await fs.writeFile(temporary, JSON.stringify({ commit, pushedAt: new Date().toISOString(), articleCount }));
+  await fs.rename(temporary, LAST_PUBLICATION);
+}
+
 async function verifyCommit(commit, parent, files, blobs) {
   if ((await git(['rev-parse', `${commit}^`])).trim() !== parent) throw new Error('生成的提交父版本发生变化，已停止上传。');
   const changed = splitPaths(await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', commit]));
@@ -122,6 +129,7 @@ async function retryPending(pending, initialHead, config, configPath) {
   const remote = await remoteHead();
   if (remote !== pending.parent && remote !== pending.commit) throw new Error('远程 main 有其他更新，请先手动同步，脚本不会合并或强推。');
   if (remote !== pending.commit) await git(['push', '--no-follow-tags', 'origin', `${pending.commit}:refs/heads/main`], { quiet: false });
+  await recordPublication(pending.commit, config.documents.length);
   await fs.unlink(PENDING);
   state.pushed = true;
   console.log('上次明确记录的公开笔记提交已上传；新的笔记变化会在下一次检查时处理。');
@@ -245,7 +253,7 @@ async function main() {
   printPreview(preview);
   if (!shouldPublish) {
     console.log('\n预检查完成：没有写出文章，没有暂存、提交或上传。');
-    console.log('准备公开时使用 --publish，或双击桌面的“更新 flower 公开示例”快捷方式。');
+    console.log('准备公开时使用 --publish，或在思源的“flower 发布”侧栏点击“立即更新”。');
     return;
   }
   const pending = await pendingUpdate();
@@ -321,6 +329,7 @@ async function main() {
   const target = state.commitSha || initialHead;
   await git(['push', '--no-follow-tags', 'origin', `${target}:refs/heads/main`], { quiet: false });
   state.pushed = true;
+  if (state.committed) await recordPublication(target, config.documents.length);
   if (automatic) await fs.unlink(PENDING).catch(error => { if (error.code !== 'ENOENT') throw error; });
   console.log(`\n上传完成。GitHub 会自动运行部署，网站更新以 Actions 成功为准。\n部署进度：${ACTIONS}\n网站：${WEBSITE}`);
   } finally { await release(); }

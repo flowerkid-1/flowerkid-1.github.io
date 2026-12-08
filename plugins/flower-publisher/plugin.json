@@ -1,0 +1,15 @@
+{
+  "name": "flower-publisher",
+  "author": "flowerkid",
+  "url": "https://github.com/flowerkid-1/flowerkid-1.github.io",
+  "version": "0.1.0",
+  "minAppVersion": "3.8.12",
+  "backends": ["windows"],
+  "frontends": ["desktop"],
+  "disabledInPublish": true,
+  "displayName": { "default": "flower Publisher", "zh_CN": "flower 发布" },
+  "description": { "default": "Publish selected public notes to flower from the sidebar.", "zh_CN": "在侧栏检查、发布选定笔记，并管理每 5 分钟自动更新。" },
+  "readme": { "default": "README.md", "zh_CN": "README.md" },
+  "funding": { "openCollective": "", "patreon": "", "github": "", "custom": [] },
+  "keywords": ["flower", "publish", "发布"]
+}

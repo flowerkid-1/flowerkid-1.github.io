@@ -22,6 +22,11 @@ jobs:
       - name: Check out the website
         uses: actions/checkout@v7
 
+      - name: Read this version's update time
+        run: |
+          echo "FLOWER_SITE_UPDATED_AT=$(git show -s --format=%cI "$GITHUB_SHA")" >> "$GITHUB_ENV"
+          echo "FLOWER_SITE_REVISION=$GITHUB_SHA" >> "$GITHUB_ENV"
+
       - name: Read GitHub Pages settings
         id: pages
         uses: actions/configure-pages@v6

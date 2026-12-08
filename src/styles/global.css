@@ -133,6 +133,18 @@ button { color: inherit; }
   left: calc(50% - 7px);
 }
 .header-actions { display: flex; align-items: center; gap: 10px; }
+.site-updated {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.site-updated-label { color: var(--muted); font-size: 11px; }
+.site-updated time { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .icon-button, .mobile-menu-button {
   display: inline-flex;
   align-items: center;
@@ -411,7 +423,8 @@ html[data-theme='dark'] .astro-code span {
 
 @media (max-width: 800px) {
   .container, .header-inner, .footer-inner { width: calc(100% - 48px); }
-  .header-inner { gap: 24px; min-height: 78px; }
+  .header-inner { flex-wrap: wrap; column-gap: 24px; row-gap: 0; min-height: 78px; }
+  .site-updated { order: 1; flex-basis: 100%; flex-direction: row; justify-content: flex-end; flex-wrap: wrap; gap: 2px 8px; padding-bottom: 12px; }
   .main-nav { gap: 23px; }
   .main-nav a { padding-block: 26px; }
   .main-nav a[aria-current='page']::after { bottom: 14px; }
@@ -437,7 +450,7 @@ html[data-theme='dark'] .astro-code span {
 
 @media (max-width: 600px) {
   .container, .header-inner, .footer-inner { width: calc(100% - 40px); }
-  .header-inner { min-height: 72px; justify-content: space-between; gap: 16px; }
+  .header-inner { min-height: 72px; justify-content: space-between; column-gap: 16px; row-gap: 10px; padding-top: 16px; }
   .brand-name { font-size: 23px; }
   .brand-mark svg { width: 27px; height: 27px; }
   .brand { gap: 8px; }

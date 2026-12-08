@@ -4,6 +4,7 @@ import 'katex/dist/katex.min.css';
 import Icon from '../components/Icon.astro';
 import { siteConfig, navigation } from '../config';
 import { withBase } from '../lib/urls';
+import { siteUpdated } from '../lib/site-updated';
 interface Props { title?: string; description?: string; article?: boolean; noindex?: boolean; }
 const { title, description = siteConfig.description, article = false, noindex = false } = Astro.props;
 const fullTitle = title ? `${title} · ${siteConfig.title}` : `${siteConfig.title} · ${siteConfig.tagline}`;
@@ -42,6 +43,10 @@ const isCurrent = (path: string) => path === '/' ? currentPath === withBase('/')
       <div class="header-inner container">
         <a class="brand" href={withBase('/')} aria-label={`${siteConfig.title} 首页`}><span class="brand-mark"><Icon name="flower" size={28} /></span><span class="brand-name">{siteConfig.title}<span class="brand-dot">.</span></span></a>
         <nav class="main-nav" aria-label="主导航">{navigation.map(item => <a href={withBase(item.path)} aria-current={isCurrent(item.path) ? 'page' : undefined}>{item.label}</a>)}</nav>
+        <div class="site-updated" title={siteUpdated.title}>
+          <span class="site-updated-label">上次更新 · 北京时间</span>
+          <time datetime={siteUpdated.datetime}>{siteUpdated.text}</time>
+        </div>
         <div class="header-actions">
           <a class="icon-button github-link" href={siteConfig.github} target="_blank" rel="noopener noreferrer" aria-label="访问 flowerkid 的 GitHub（新窗口）"><Icon name="github" size={19} /></a>
           <button class="icon-button theme-toggle" type="button" aria-label="切换深浅主题"><span class="theme-moon"><Icon name="moon" size={20} /></span><span class="theme-sun"><Icon name="sun" size={20} /></span></button>
