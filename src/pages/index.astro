@@ -1,0 +1,24 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import GardenArt from '../components/GardenArt.astro';
+import PostCard from '../components/PostCard.astro';
+import Icon from '../components/Icon.astro';
+import { getPosts } from '../lib/posts';
+import { withBase } from '../lib/urls';
+import { siteConfig } from '../config';
+const posts = await getPosts();
+const homePosts = [...posts].sort((a, b) => Number(b.data.featured) - Number(a.data.featured)).slice(0, 4);
+const tags = [...new Set(posts.flatMap(post => post.data.tags))].slice(0, 8);
+---
+<BaseLayout>
+  <div class="container">
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="hero-copy"><p class="eyebrow">FLOWERKID'S DIGITAL GARDEN</p><h1 id="hero-title" class="hero-title">记录当下，<br />留给<em>未来。</em></h1><p class="hero-description">{siteConfig.introduction}</p><div class="hero-actions"><a class="button" href={withBase('blog/')}><Icon name="book" size={18} /> 开始阅读</a><a class="button button-secondary" href={withBase('about/')}>认识一下</a></div><p class="hero-note"><span class="hero-note-line" aria-hidden="true"></span>不急着写完，慢慢积累就好。</p></div>
+      <GardenArt />
+    </section>
+    <div class="home-layout">
+      <section class="latest-posts" aria-labelledby="latest-heading"><div class="section-heading"><div><p class="eyebrow">LATEST NOTES</p><h2 id="latest-heading">最近写下的</h2></div><a class="text-link" href={withBase('blog/')}>全部文章</a></div><div class="post-list">{homePosts.map(post => <PostCard post={post} />)}</div>{posts.length === 0 && <p class="empty-state">第一篇记录，正在路上。</p>}</section>
+      <aside class="aside"><section class="note-card"><div class="note-heading"><Icon name="flower" size={23} /><h2>你好，我是 {siteConfig.author}</h2></div><p>这里是一小块属于我的互联网角落，用来整理想法，也保存值得回看的片刻。</p><a class="aside-link" href={withBase('about/')}>关于我与这个博客</a></section><section class="aside-section"><p class="eyebrow">EXPLORE BY TOPIC</p><h2 class="note-heading">顺着兴趣逛逛</h2><div class="topic-list">{tags.map(tag => <a class="topic-chip" href={`${withBase('blog/')}?tag=${encodeURIComponent(tag)}`}>{tag}</a>)}</div></section><section class="aside-section"><p class="eyebrow">MADE & MAKING</p><h2 class="note-heading">做过的小东西</h2><p class="small-text">作品、尝试，以及从想法到实现的过程。</p><a class="aside-link" href={withBase('projects/')}>去作品页看看</a></section></aside>
+    </div>
+  </div>
+</BaseLayout>

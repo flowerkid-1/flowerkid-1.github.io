@@ -1,0 +1,7 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Icon from '../components/Icon.astro';
+import { siteConfig } from '../config';
+import { withBase } from '../lib/urls';
+---
+<BaseLayout title="关于" description={`你好，我是 ${siteConfig.author}。欢迎来到 flower，我在互联网上的一小块花园。`}><div class="container"><header class="page-header"><p class="eyebrow">A LITTLE ABOUT THIS SPACE</p><h1 class="page-title">你好，很高兴在这里遇见你。</h1><p class="page-description">我是 {siteConfig.author}，欢迎来到 {siteConfig.title}。</p></header><div class="about-layout"><div class="about-copy article-body"><h2>一小块属于自己的地方</h2><p>我想在互联网上留一个地方，放下零散的想法，整理学到的东西，也保存生活里值得记住的片刻。</p><p>于是有了 {siteConfig.title}。它可以从很小的记录开始，再随着时间慢慢生长。</p><h2>你可以在这里找到</h2><ul><li><a href={withBase('blog/')}>文章</a>：学习笔记、生活随笔与想法。</li><li><a href={withBase('projects/')}>作品</a>：做过的小东西和尝试。</li></ul><h2>保持联系</h2><p>可以去 <a href={siteConfig.github} target="_blank" rel="noopener noreferrer">GitHub</a> 看看，也可以通过 <a href={withBase('rss.xml')}>RSS 订阅</a>，在自己喜欢的阅读器里收到新文章。</p></div><aside class="profile-card"><div class="avatar"><Icon name="flower" size={65} /></div><h2>{siteConfig.author}</h2><p class="small-text">记录 · 整理 · 慢慢生长</p><div class="profile-divider"></div><p>不必每一次都有完整的答案，<br />先把此刻的理解写下来。</p><a class="button button-secondary" href={siteConfig.github} target="_blank" rel="noopener noreferrer"><Icon name="github" size={17} /> GitHub</a></aside></div></div></BaseLayout>

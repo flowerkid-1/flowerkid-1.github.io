@@ -1,0 +1,50 @@
+---
+import BaseLayout from '../../layouts/BaseLayout.astro';
+import PostCard from '../../components/PostCard.astro';
+import Icon from '../../components/Icon.astro';
+import { getPosts } from '../../lib/posts';
+const posts = await getPosts();
+const tags = [...new Set(posts.flatMap(post => post.data.tags))];
+---
+<BaseLayout title="文章" description="学习笔记、生活随笔与一路积累的想法。">
+  <div class="container">
+    <header class="page-header"><p class="eyebrow">NOTES & THOUGHTS</p><h1 class="page-title">文字，让想法留下来。</h1><p class="page-description">学习笔记、生活随笔，还有那些还在慢慢成形的思考。</p></header>
+    <div class="filter-bar"><label class="search-field"><span class="search-icon"><Icon name="search" size={19} /></span><span class="sr-only">搜索文章标题、摘要、标签和正文</span><input id="post-search" type="search" placeholder="搜索一篇文章，或一个想法…" autocomplete="off" /></label><div class="tag-filters" role="group" aria-label="按标签筛选"><button type="button" data-tag="" aria-pressed="true">全部</button>{tags.map(tag => <button type="button" data-tag={tag} aria-pressed="false">{tag}</button>)}</div></div>
+    <p id="search-status" class="small-text search-status" role="status" aria-live="polite">共 {posts.length} 篇文章</p>
+    <div class="post-list archive-list">{posts.map(post => <div data-post data-tags={JSON.stringify(post.data.tags)} data-search={[post.data.title, post.data.description, post.data.category, ...post.data.tags, post.body].join(' ').toLocaleLowerCase('zh-CN')}><PostCard post={post} /></div>)}</div>
+    <div id="no-results" class="empty-state" hidden><Icon name="search" size={30} /><h2>还没有找到这篇记录</h2><p>换个关键词，或者看看全部文章。</p><button id="reset-search" type="button" class="button button-secondary">查看全部</button></div>
+    <noscript><p class="small-text">全部文章已列在下方。启用 JavaScript 后可以搜索和筛选。</p></noscript>
+  </div>
+  <script>
+    const input = document.querySelector<HTMLInputElement>('#post-search');
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('[data-tag]')];
+    const items = [...document.querySelectorAll<HTMLElement>('[data-post]')];
+    const status = document.querySelector<HTMLElement>('#search-status');
+    const empty = document.querySelector<HTMLElement>('#no-results');
+    const parameters = new URLSearchParams(window.location.search);
+    const requestedTag = parameters.get('tag') || '';
+    let activeTag = buttons.some(button => button.dataset.tag === requestedTag) ? requestedTag : '';
+    if (input) input.value = parameters.get('q') || '';
+    function filter() {
+      const query = (input?.value || '').trim().toLocaleLowerCase('zh-CN');
+      let count = 0;
+      for (const item of items) {
+        const tags: string[] = JSON.parse(item.dataset.tags || '[]');
+        const visible = (!activeTag || tags.includes(activeTag)) && (!query || (item.dataset.search || '').includes(query));
+        item.hidden = !visible;
+        if (visible) count++;
+      }
+      buttons.forEach(button => button.setAttribute('aria-pressed', String((button.dataset.tag || '') === activeTag)));
+      if (status) status.textContent = query || activeTag ? `找到 ${count} 篇文章` : `共 ${count} 篇文章`;
+      if (empty) empty.hidden = count !== 0;
+      const url = new URL(window.location.href);
+      query ? url.searchParams.set('q', input!.value.trim()) : url.searchParams.delete('q');
+      activeTag ? url.searchParams.set('tag', activeTag) : url.searchParams.delete('tag');
+      history.replaceState(null, '', url);
+    }
+    input?.addEventListener('input', filter);
+    buttons.forEach(button => button.addEventListener('click', () => { activeTag = button.dataset.tag || ''; filter(); }));
+    document.querySelector('#reset-search')?.addEventListener('click', () => { activeTag = ''; if (input) input.value = ''; filter(); input?.focus(); });
+    filter();
+  </script>
+</BaseLayout>

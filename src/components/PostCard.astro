@@ -1,0 +1,15 @@
+---
+import type { Post } from '../lib/posts';
+import { formatDate, readingMinutes } from '../lib/posts';
+import { postUrl } from '../lib/urls';
+interface Props { post: Post; }
+const { post } = Astro.props;
+---
+<article class="post-card">
+  <a class="post-card-link" href={postUrl(post.id)}>
+    <div class="post-meta"><time datetime={post.data.pubDate.toISOString()}>{formatDate(post.data.pubDate)}</time><span aria-hidden="true">·</span><span>{post.data.category}</span>{post.data.featured && <span class="tag">精选</span>}</div>
+    <h3 class="post-title">{post.data.title}</h3>
+    <p class="post-description">{post.data.description}</p>
+    <div class="post-bottom"><div class="topic-list">{post.data.tags.slice(0, 3).map(tag => <span class="tag">{tag}</span>)}</div><span class="small-text">约 {readingMinutes(post.body)} 分钟</span></div>
+  </a>
+</article>

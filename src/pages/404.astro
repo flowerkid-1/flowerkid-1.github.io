@@ -1,0 +1,6 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+import Icon from '../components/Icon.astro';
+import { withBase } from '../lib/urls';
+---
+<BaseLayout title="没有找到这个页面"><div class="container not-found"><Icon name="flower" size={60} /><p class="eyebrow">404 · PAGE NOT FOUND</p><h1 class="page-title">这条小路，还没有通向哪里。</h1><p class="page-description">页面可能已经搬家，也可能是地址里多了一个小小的拼写错误。</p><a class="button" href={withBase('/')}>回到首页</a></div></BaseLayout>
