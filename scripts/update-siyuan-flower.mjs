@@ -17,6 +17,7 @@ const ASTRO = path.join(ROOT, 'node_modules/astro/bin/astro.mjs');
 const LOCK = path.join(ROOT, '.qa/siyuan-sync.lock');
 const PENDING = path.join(ROOT, '.qa/siyuan-auto-pending.json');
 const LAST_PUBLICATION = path.join(ROOT, '.qa/siyuan-last-publication.json');
+const DAILY_COMPLETION = path.join(ROOT, '.qa/siyuan-daily-completion.json');
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
 const state = { step: '读取发布清单', exported: false, staged: false, committed: false, pushed: false };
 
@@ -99,6 +100,15 @@ async function recordPublication(commit, articleCount) {
   const temporary = `${LAST_PUBLICATION}.${process.pid}.tmp`;
   await fs.writeFile(temporary, JSON.stringify({ commit, pushedAt: new Date().toISOString(), articleCount }));
   await fs.rename(temporary, LAST_PUBLICATION);
+}
+
+async function recordDailyCompletion() {
+  const now = new Date();
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(now);
+  const part = type => parts.find(item => item.type === type).value;
+  const temporary = `${DAILY_COMPLETION}.${process.pid}.tmp`;
+  await fs.writeFile(temporary, JSON.stringify({ date: `${part('year')}-${part('month')}-${part('day')}`, completedAt: now.toISOString(), revision: (await git(['rev-parse', 'HEAD'])).trim() }));
+  await fs.rename(temporary, DAILY_COMPLETION);
 }
 
 async function verifyCommit(commit, parent, files, blobs) {
@@ -269,6 +279,7 @@ async function main() {
   }
   if (automatic && !pending && preview.documents.every(item => item.action === '无变化')) {
     console.log('公开内容没有变化：跳过构建、提交和联网推送。');
+    state.dailyCompleted = true;
     return;
   }
   console.log('\n已指定 --publish：下面会把清单中的笔记与引用附件上传到公开网站。');
@@ -277,6 +288,7 @@ async function main() {
   if (pending) {
     announce('重试明确记录的公开笔记提交');
     await retryPending(pending, initialHead, config, configPath);
+    state.dailyCompleted = automatic;
     return;
   }
   if (automatic && await remoteHead() !== initialHead) {
@@ -323,6 +335,7 @@ async function main() {
   }
   if (automatic && !state.committed) {
     console.log('本次没有生成公开内容提交，跳过推送。');
+    state.dailyCompleted = true;
     return;
   }
   announce('推送到 flower 的公开 GitHub 仓库');
@@ -332,7 +345,11 @@ async function main() {
   if (state.committed) await recordPublication(target, config.documents.length);
   if (automatic) await fs.unlink(PENDING).catch(error => { if (error.code !== 'ENOENT') throw error; });
   console.log(`\n上传完成。GitHub 会自动运行部署，网站更新以 Actions 成功为准。\n部署进度：${ACTIONS}\n网站：${WEBSITE}`);
-  } finally { await release(); }
+  state.dailyCompleted = automatic;
+  } finally {
+    try { if (state.dailyCompleted) await recordDailyCompletion(); }
+    finally { await release(); }
+  }
 }
 
 main().catch(error => {

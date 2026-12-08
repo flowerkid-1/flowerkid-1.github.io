@@ -1,6 +1,6 @@
 # 思源笔记与 flower 联动
 
-思源保存完整的本地知识库，flower 展示明确选中的公开笔记。可以手动更新，也可以在 Windows 上启用每 5 分钟检查的自动更新。思源本身的本地自动保存与网页发布是两个独立步骤。
+思源保存完整的本地知识库，flower 展示明确选中的公开笔记。可以随时手动更新，也可以启用「每日首次打开思源时检查」：今天尚未完成自动检查或手动更新时，插件启动后检查公开内容，有变化才发布。思源本身的本地自动保存与网页发布是两个独立步骤。
 
 ## 日常记录与公开内容
 
@@ -48,9 +48,11 @@
 Windows 思源右侧的花朵图标可打开 **flower 发布** 侧栏：
 
 - **检查变化**：预检查清单和公开权限，显示各篇变化，不上传。
-- **立即更新**：检查并构建选定公开笔记，上传后等待 GitHub 部署。
-- **自动更新开关**：暂停或恢复每 5 分钟后台检查；关闭侧栏不会暂停自动更新。
-- **状态**：分别显示后台检查、上传和网页更新时间，不把无变化检查当作新发布。
+- **立即更新**：随时检查选定公开笔记，有变化时构建并上传，随后等待 GitHub 部署；不受每天一次的自动检查限制。
+- **自动更新开关**：暂停或恢复每日首次打开时的检查，开关保存在这台电脑上。
+- **状态**：分别显示最近检查、上传和网页版本时间，不把无变化检查当作新发布。
+
+状态只在插件初始化、操作完成或手动点击「刷新状态」时读取，没有定时轮询。关闭侧栏后重新打开或手动刷新状态，都不会触发发布。暂停只影响后续自动检查，已经开始的发布允许完成；手动「立即更新」仍可使用。
 
 桌面的命令快捷方式已移除。首次启用插件时，思源会要求在「设置 → 集市」手动阅读并确认信任；插件仅在 Windows 桌面主窗口提供执行入口。本机网站路径保存在用户的 `%LOCALAPPDATA%/flower-sync/plugin.json`，不写入公开仓库，也不随笔记同步到手机。
 
@@ -63,42 +65,55 @@ node scripts/update-siyuan-flower.mjs
 确认准备公开后执行：
 
 ```powershell
-node scripts/update-siyuan-flower.mjs --publish
+node scripts/update-siyuan-flower.mjs --publish --auto
 ```
 
 **`--publish` 表示上传公开内容，不只是导出。** 它会依次预检查清单、显示选中的标题、导出公开副本、检查和构建网站，然后仅暂存本次文章及实际引用的附件，提交并推送到 flower 的公开 GitHub 仓库。推送后，GitHub Actions 会自动部署；以脚本给出的 Actions 页面显示成功为准。
 
-脚本要求当前为 `main` 分支，暂存区没有已有更改，也没有正在进行的合并、变基或冲突。它不会自动切换分支、解决冲突或强制推送。没有内容变化时，不创建新提交；仍会尝试推送已有本地提交，方便重试先前因网络中断而失败的上传。
+侧栏和上面的命令都使用 `--auto` 保护模式。这里的参数表示只允许上传本次生成或脚本明确记录的待传提交，不是启动定时器。脚本要求当前为 `main` 分支，工作区和暂存区没有其他更改，也没有正在进行的合并、变基或冲突。本地版本与远程不一致时会暂停，不会自动切换分支、解决冲突、顺带上传人工提交或强制推送。没有变化且没有待传提交时，跳过构建、提交和推送。
 
 若运行中失败，终端会说明停在哪一步，以及是否已经生成本机副本、暂存或提交。思源原稿不会被这个脚本修改。
 
-### 每 5 分钟自动更新
+### 每日首次打开时自动检查
 
-Windows 本机可安装当前用户的计划任务，无需购买服务器，不保存账号密码：
+自动开关开启后，Windows 思源主窗口加载插件时，会先核对本机的每日完成记录。日期按**北京时间（Asia/Shanghai）的日历日**判断，不受电脑显示时区影响：
 
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/manage-siyuan-sync.ps1 install
-```
+- 今天尚未完成：检查发布清单、工作空间和公开属性，有变化才生成公开副本、构建并上传。
+- 本地检查成功且没有变化：不需要联网，也记为今天已完成，今天再次打开思源不会重复自动检查。
+- 检查、构建或上传失败：不记为今天完成，下次打开思源或重载插件时重试。有内容需要上传而网络失败时，也按此规则重试；不会仅因离线就把一次成功的本地无变化检查判为失败。
+- 今天已经通过「立即更新」或统一更新脚本成功检查或上传：同样算今天已完成，包括确认没有变化的情况，后续打开时跳过当天的自动检查。
 
-任务登录后及每 5 分钟检查一次，只有思源桌面程序运行且本机接口可用才执行。它检查清单、工作空间和公开属性；内容没有变化时跳过构建、提交和网络推送。有变化时生成公开副本、检查构建并推送，由 GitHub Actions 更新网页。最多需要约 5 分钟检查等待，再加 GitHub 构建时间，并非逐字实时协作。
+「立即更新」始终可以手动执行，不受上述每日次数限制，也不会绕过发布清单、草稿/私密状态和 Git 检查。「检查变化」是只读预检，不会上传，也不记为当日更新流程已完成。
+
+插件不设置定时检查、定时发布或状态轮询。如果思源一直开着跨过午夜，不会自动检查或发布。下一次重新打开思源或重载插件时，才按新的一天检查。仅关闭再打开 flower 侧栏，或手动刷新状态，都不会启动新一轮发布。
 
 自动模式仅允许当前 `main` 与远程相同，或重试自己明确记录的待传提交；不会顺带推送人工创建的其他本地提交。推送失败可在下次重试，但若待传后笔记已修改、取消公开、远程有新提交或项目有未提交修改，会暂停，交由手动核对，避免把被删除的旧内容补传到公开历史。网络在提交前不可用时不写出或上传本次副本。
 
-电脑休眠、关机或思源退出时不会更新。已上线的 flower 仍可访问。安卓端的修改须先同步到这台 Windows 思源，发布器才能看见；本功能不负责多设备笔记同步。
+自动开关保存在当前用户的 `%LOCALAPPDATA%/flower-sync/settings.json` 中，使用本机的 `enabled` 设置，不随思源笔记同步。网站目录另存于同目录的 `plugin.json`。成功检查或发布的每日完成标记保存在项目已被 Git 忽略的 `.qa/siyuan-daily-completion.json`；预览或失败不会写入完成标记。本功能不需要服务器，也不再安装 Windows 定时任务。
+
+升级迁移会核对并移除本用户、此项目原先的 `flower-SiYuan-Sync` 计划任务；以后由插件启动调用每日检查，不再每 5 分钟运行。如果旧任务的归属或脚本路径不符，迁移会停止并报告，不会删除其他任务。
+
+电脑休眠、关机或思源退出时不会发布；已有的 flower 网页仍可访问。安卓端的修改须先同步到这台 Windows 思源，发布器才能看见；本功能不负责多设备笔记同步。
 
 暂停、恢复和查看状态：
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/manage-siyuan-sync.ps1 disable
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/manage-siyuan-sync.ps1 enable
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/manage-siyuan-sync.ps1 status
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/manage-siyuan-sync.ps1 -Action disable
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/manage-siyuan-sync.ps1 -Action enable
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/manage-siyuan-sync.ps1 -Action status
 ```
 
-暂停只停止后续检查，正在进行的发布允许完成；暂停后再编辑公开示例，可以保留未发布的修改。后台只记录时间、状态和退出码，日志位于当前用户的 `%LOCALAPPDATA%/flower-sync/`，不记录笔记正文或认证信息。需要查看详细错误时，可在侧栏点击「检查变化」或「立即更新」，展开「本次操作详情」。
+暂停后再编辑公开示例，可以保留未发布的修改。后台只记录日期、时间、状态和退出码，日志位于当前用户的 `%LOCALAPPDATA%/flower-sync/`，不记录笔记正文或认证信息。需要查看详细错误时，可在侧栏点击「检查变化」或「立即更新」，展开「本次操作详情」。
 
 flower 网页右上角显示当前网站版本的更新时间，统一使用北京时间。该时间在构建时固定，刷新网页不会变成访问时间。插件通过只读的 `site-status.json` 确认网页版本；上传成功与网页部署完成分别显示。
 
-手工测试一次与后台相同的检查：
+手工调用同一套每日检查规则（仍会判断今天是否已经完成）：
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/manage-siyuan-sync.ps1 -Action run
+```
+
+立即检查并发布，不受每日完成记录限制：
 
 ```powershell
 node scripts/update-siyuan-flower.mjs --publish --auto

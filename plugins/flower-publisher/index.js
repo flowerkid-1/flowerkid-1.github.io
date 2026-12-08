@@ -13,6 +13,8 @@ module.exports = class FlowerPublisher extends Plugin {
     this.status = null;
     this.webStatus = null;
     this.active = true;
+    this.layoutReady = false;
+    this.dailyStarted = false;
     if (getFrontend() !== 'desktop' || typeof process === 'undefined' || process.platform !== 'win32' || window.siyuan?.config?.readonly || window.siyuan?.isPublish) return;
     try {
       this.fs = require('fs');
@@ -25,31 +27,50 @@ module.exports = class FlowerPublisher extends Plugin {
   }
 
   onLayoutReady() {
-    if (!this.spawn) return;
+    if (!this.spawn || this.layoutReady) return;
+    this.layoutReady = true;
     this.addDock({
       config: { position: 'RightTop', size: { width: 320, height: 0 }, icon: 'iconFlowerPublisher', title: 'flower 发布', show: true },
       data: {}, type: DOCK,
       init: dock => this.mount(dock.element),
       destroy: () => { this.views.clear(); },
     });
+    this.dailyStartupPromise = this.runDailyOnOpen();
   }
 
   onunload() {
     this.active = false;
-    clearInterval(this.refreshTimer);
     this.views?.clear();
-    // A publication already started is allowed to finish. The Windows task is
-    // the only automatic publisher; closing a dock never creates another timer.
+    // A publication already started is allowed to finish. Automatic publication
+    // only starts at layout readiness. Status is refreshed by explicit actions.
+  }
+
+  async runDailyOnOpen() {
+    if (this.dailyStarted || !this.spawn) return;
+    this.dailyStarted = true;
+    this.busy = true;
+    this.message = '正在检查今天是否已经完成更新…';
+    this.render();
+    try {
+      await this.control('run');
+    } catch (error) {
+      this.operationMessage = '今天的自动更新未完成，下次打开思源时重试。也可点击“立即更新”查看原因。';
+      this.message = this.operationMessage;
+      this.lastLog = this.lastLog || error.message;
+    } finally {
+      this.busy = false;
+      await this.refresh(true);
+    }
   }
 
   mount(element) {
     element.classList.add('flower-publisher');
     element.innerHTML = `<div class="flower-publisher__header"><span class="flower-publisher__eyebrow">FLOWER</span><h2>让笔记慢慢生长</h2><p>选定笔记发布到网站，草稿留在本地。</p></div>
       <div class="flower-publisher__body">
-        <div class="flower-publisher__auto"><span><strong>自动更新</strong><small>每 5 分钟检查公开内容</small></span><button type="button" data-action="toggle" class="flower-publisher__switch">读取中…</button></div>
+        <div class="flower-publisher__auto"><span><strong>每日自动更新</strong><small>打开思源时检查，每天最多一次</small></span><button type="button" data-action="toggle" class="flower-publisher__switch">读取中…</button></div>
         <div class="flower-publisher__buttons"><button type="button" data-action="check">检查变化</button><button type="button" data-action="publish" class="flower-publisher__primary">立即更新</button></div>
         <p data-field="message" class="flower-publisher__message" role="status" aria-live="polite">正在读取本机状态…</p>
-        <dl class="flower-publisher__status"><div><dt>上次后台检查</dt><dd data-field="checked">—</dd></div><div><dt>上次上传</dt><dd data-field="uploaded">—</dd></div><div><dt>网页更新时间</dt><dd data-field="web">—</dd></div><div><dt>部署状态</dt><dd data-field="deployment">尚未确认</dd></div></dl>
+        <dl class="flower-publisher__status"><div><dt>今日自动更新</dt><dd data-field="daily">—</dd></div><div><dt>上次自动检查</dt><dd data-field="checked">—</dd></div><div><dt>上次上传</dt><dd data-field="uploaded">—</dd></div><div><dt>网页更新时间</dt><dd data-field="web">—</dd></div><div><dt>部署状态</dt><dd data-field="deployment">尚未确认</dd></div></dl>
         <div class="flower-publisher__section"><strong data-field="count">公开清单</strong><button type="button" data-action="refresh" class="flower-publisher__text-button">刷新状态</button></div>
         <ul data-field="documents" class="flower-publisher__documents"></ul>
         <p class="flower-publisher__hint">新笔记默认不发布。已公开文章要暂存修改，请先暂停自动更新；暂停不会撤下网站旧版本。</p>
@@ -61,13 +82,12 @@ module.exports = class FlowerPublisher extends Plugin {
       const button = event.target.closest('button[data-action]');
       if (!button || this.busy) return;
       const action = button.dataset.action;
-      if (action === 'toggle') this.manage(this.status?.TaskState === 'Disabled' ? 'enable' : this.status?.Installed ? 'disable' : 'install');
+      if (action === 'toggle') this.manage(!this.status?.Installed ? 'install' : this.status.AutoEnabled ? 'disable' : 'enable');
       else if (action === 'refresh') this.refresh(true);
       else if (action === 'check' || action === 'publish') this.update(action === 'publish');
       else if (action === 'open-note' && /^\d{14}-[a-z0-9]{7}$/.test(button.dataset.id || '')) openTab({ app: this.app, doc: { id: button.dataset.id } });
     });
     this.refresh(true);
-    if (!this.refreshTimer) this.refreshTimer = setInterval(() => { if (!this.busy && this.views.size) this.refresh(Date.now() - (this.lastWebCheck || 0) > 60000); }, 30000);
   }
 
   localSettings() {
@@ -94,11 +114,11 @@ module.exports = class FlowerPublisher extends Plugin {
   }
 
   async control(action) {
-    if (!['status', 'enable', 'disable', 'install'].includes(action)) throw new Error('不支持的管理动作。');
+    if (!['status', 'enable', 'disable', 'install', 'run'].includes(action)) throw new Error('不支持的管理动作。');
     const { repository, control } = this.localSettings();
     const result = await this.execute(this.path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', control, '-Action', action], { cwd: repository, timeoutMs: 30000 });
-    if (result.code !== 0) { this.lastLog = result.output.trim(); throw new Error('后台任务管理未完成，请查看本次操作详情。'); }
+      ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', control, '-Action', action], { cwd: repository, timeoutMs: action === 'run' ? 0 : 30000 });
+    if (result.code !== 0) { this.lastLog = result.output.trim(); throw new Error(action === 'run' ? '今日自动更新未完成，请在侧栏点击立即更新查看详细原因。' : '自动更新设置未完成，请查看本次操作详情。'); }
     return result.output;
   }
 
@@ -145,7 +165,7 @@ module.exports = class FlowerPublisher extends Plugin {
         const ancestry = await this.execute(this.path.join(this.status.GitDirectory, 'git.exe'), ['merge-base', '--is-ancestor', this.publication.commit, this.webStatus.revision], { cwd: repository, timeoutMs: 8000 });
         this.deploymentCurrent = ancestry.code === 0;
       }
-      if (!this.busy && !this.operationMessage) this.message = !this.status.Installed ? '自动更新尚未开启，可以点击右侧开关启用。' : this.status.SyncState?.lastOutcome === 'failed' ? '上次后台更新未完成，点击“检查变化”查看原因。' : this.status.TaskState === 'Disabled' ? '自动更新已暂停，笔记仍会保存到本地。' : '自动更新已开启，只有公开内容有变化才会上传。';
+      if (!this.busy && !this.operationMessage) this.message = !this.status.Installed ? '每日自动更新尚未配置，可以点击右侧开关启用。' : !this.status.AutoEnabled ? '自动更新已暂停，笔记仍会保存到本地。' : this.status.CompletedToday ? '今天已完成检查，自动更新会等到明天再次打开思源时执行。' : this.status.SyncState?.lastOutcome === 'failed' ? '今天的自动更新未完成，下次打开思源时重试；也可立即更新。' : '每日自动更新已开启，打开思源时检查当天是否需要更新。';
     } catch (error) { this.message = error.message; }
     finally { this.refreshing = false; this.render(); }
   }
@@ -156,7 +176,7 @@ module.exports = class FlowerPublisher extends Plugin {
     this.render();
     try {
       await this.control(action);
-      this.operationMessage = action === 'disable' ? '已暂停后续自动更新；正在进行的更新会完成。' : '已开启每 5 分钟自动检查。';
+      this.operationMessage = action === 'disable' ? '已暂停后续自动更新；正在进行的更新会完成。' : '已开启每日自动更新，下次打开思源时检查；也可点击“立即更新”。';
       this.lastLog = this.operationMessage;
     } catch (error) { this.operationMessage = error.message; }
     finally { this.busy = false; this.message = this.operationMessage; await this.refresh(false); }
@@ -191,13 +211,14 @@ module.exports = class FlowerPublisher extends Plugin {
     if (!this.active) return;
     for (const element of this.views) {
       const field = (name, value) => { element.querySelector(`[data-field="${name}"]`).textContent = value; };
-      const enabled = this.status?.Installed && this.status.TaskState !== 'Disabled';
+      const enabled = this.status?.Installed && this.status.AutoEnabled;
       const toggle = element.querySelector('[data-action="toggle"]');
       toggle.textContent = !this.status ? '未连接' : enabled ? '已开启 · 暂停' : '已暂停 · 开启';
       toggle.dataset.enabled = String(Boolean(enabled));
       element.querySelectorAll('button').forEach(button => { button.disabled = this.busy; });
       toggle.disabled = this.busy || !this.status;
       field('message', this.message || '正在读取状态…');
+      field('daily', !this.status ? '读取中' : this.status.CompletedToday ? '已完成（北京时间）' : !this.status.AutoEnabled ? '已暂停' : '尚未完成');
       field('checked', this.time(this.status?.SyncState?.lastAttemptUtc));
       field('uploaded', this.time(this.publication?.pushedAt));
       field('web', this.webStatus ? `${this.time(this.webStatus.updatedAt)}${this.webUnavailable ? '（缓存）' : ''}` : '暂未获取');
