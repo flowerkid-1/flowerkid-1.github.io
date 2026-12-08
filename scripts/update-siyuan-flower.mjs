@@ -255,6 +255,9 @@ async function main() {
     if ((await git(['status', '--porcelain', '-z'])).length) {
       throw new Error('网站项目有未提交或未跟踪的修改，自动更新暂停，避免覆盖手工改动或忽略上次失败的导出；请先手动检查 Git 状态。');
     }
+    if (!pending && (await git(['rev-parse', 'refs/remotes/origin/main'])).trim() !== initialHead) {
+      throw new Error('本地 main 与上次记录的远程不一致，自动更新暂停；请先手动检查尚未同步的提交。');
+    }
   }
   if (automatic && !pending && preview.documents.every(item => item.action === '无变化')) {
     console.log('公开内容没有变化：跳过构建、提交和联网推送。');
