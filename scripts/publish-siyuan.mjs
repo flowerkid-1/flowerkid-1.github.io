@@ -274,18 +274,38 @@ async function assertOutputInsideRepository(repoRoot, destination) {
 export async function publish(config, { dryRun = false, repoRoot = REPO_ROOT } = {}) {
   const api = validateConfig(config);
   const workspace = await fs.realpath(config.workspaceDir);
+  const checkWorkspace = async () => {
+    const workspaceInfo = await apiCall(api, '/api/system/getWorkspaceInfo', {});
+    const normalize = value => process.platform === 'win32' ? value.toLowerCase() : value;
+    if (!workspaceInfo?.workspaceDir || normalize(await fs.realpath(workspaceInfo.workspaceDir)) !== normalize(workspace)) {
+      throw new Error('思源当前打开的工作空间与发布配置不一致，已停止。');
+    }
+  };
+  await checkWorkspace();
   const assetsRoot = await fs.realpath(path.join(workspace, 'data', 'assets'));
   if (!within(workspace, assetsRoot)) throw new Error('工作空间的 assets 指向了工作空间之外。');
   const contentRoot = path.resolve(repoRoot, 'src/content/blog');
   const outputAssets = path.resolve(repoRoot, 'public/images/siyuan');
   const documents = [];
   const documentLinks = new Map();
+  const snapshots = [];
+  const readPublishAttrs = async id => {
+    const attrs = await apiCall(api, '/api/attr/getBlockAttrs', { id });
+    if (attrs?.['custom-flower-publish'] !== 'true' || ['draft', 'private'].includes(attrs?.['custom-flower-status'])) {
+      throw new Error('清单中有文档未明确允许公开，或已标为草稿/私密，整批更新已暂停。停止更新不会撤回网站的历史版本。');
+    }
+    return JSON.stringify([attrs['custom-flower-publish'], attrs['custom-flower-status'] || '']);
+  };
   for (const doc of config.documents) {
+    const attrs = await readPublishAttrs(doc.id);
+    const info = await apiCall(api, '/api/block/getBlockInfo', { id: doc.id });
+    if (info?.rootID !== doc.id) throw new Error('发布清单必须使用整篇文档的根块 ID，不能使用正文段落 ID。');
     const destination = path.join(contentRoot, `${doc.slug}.md`);
     const previous = await ownedOutput(destination, doc.id);
     const raw = await apiCall(api, '/api/block/getBlockKramdown', { id: doc.id });
     if (typeof raw?.kramdown !== 'string') throw new Error('思源未返回有效的文档 Kramdown。');
     const blockIds = selectedBlockIds(raw.kramdown, doc.id);
+    snapshots.push({ id: doc.id, kramdown: raw.kramdown, attrs });
     for (const id of blockIds) documentLinks.set(id, `/blog/${doc.slug}/`);
     documents.push({ doc, destination, previous });
   }
@@ -324,6 +344,15 @@ export async function publish(config, { dryRun = false, repoRoot = REPO_ROOT } =
       unpublishedReferences: transformed.unpublishedReferences, inlineFormulas: transformed.convertedFormulas,
     });
   }
+  // Export APIs are not a transaction. Recheck the source and permission before
+  // writing anything, so an edit or an inserted embed during export fails closed.
+  for (const snapshot of snapshots) {
+    const raw = await apiCall(api, '/api/block/getBlockKramdown', { id: snapshot.id });
+    if (raw?.kramdown !== snapshot.kramdown || await readPublishAttrs(snapshot.id) !== snapshot.attrs) {
+      throw new Error('笔记或公开属性在导出期间发生变化，请稍后重试；本次没有写出文章。');
+    }
+  }
+  await checkWorkspace();
   for (const file of files.keys()) await assertOutputInsideRepository(repoRoot, file);
   if (!dryRun) {
     // All documents and resources have passed preflight before any output is written.

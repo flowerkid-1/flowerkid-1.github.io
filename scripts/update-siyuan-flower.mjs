@@ -14,6 +14,8 @@ const REPOSITORY = 'flowerkid-1/flowerkid-1.github.io';
 const WEBSITE = 'https://flowerkid-1.github.io/';
 const ACTIONS = `https://github.com/${REPOSITORY}/actions`;
 const ASTRO = path.join(ROOT, 'node_modules/astro/bin/astro.mjs');
+const LOCK = path.join(ROOT, '.qa/siyuan-sync.lock');
+const PENDING = path.join(ROOT, '.qa/siyuan-auto-pending.json');
 const markdownParser = unified().use(remarkParse).use(remarkGfm);
 const state = { step: '读取发布清单', exported: false, staged: false, committed: false, pushed: false };
 
@@ -44,16 +46,85 @@ function run(command, args, { quiet = false } = {}) {
     const child = spawn(command, args, { cwd: ROOT, env, shell: false, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     let stdout = '';
     let stderr = '';
+    const timer = setTimeout(() => { child.kill(); }, 180000);
     child.stdout.on('data', chunk => { stdout += chunk; });
     child.stderr.on('data', chunk => { stderr += chunk; });
     child.once('error', () => reject(new Error(`无法启动 ${path.basename(command)}，请检查 Node.js / Git 是否可用。`)));
     child.once('close', code => {
+      clearTimeout(timer);
       if (!quiet && stdout.trim()) console.log(safeText(stdout.trimEnd()));
       if (!quiet && stderr.trim()) console.error(safeText(stderr.trimEnd()));
       if (code === 0) resolve(stdout);
       else reject(new Error(`${path.basename(command)} 执行失败（退出码 ${code ?? '未知'}）。${quiet && stderr.trim() ? ` ${safeText(stderr.trim())}` : ''}`));
     });
   });
+}
+
+async function acquireLock() {
+  await fs.mkdir(path.dirname(LOCK), { recursive: true });
+  let handle;
+  try { handle = await fs.open(LOCK, 'wx'); }
+  catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    throw new Error('更新锁已存在，可能有另一次更新或上次异常中断。请确认没有发布进程后手动检查 .qa/siyuan-sync.lock；自动模式不会抢锁。');
+  }
+  await handle.writeFile(JSON.stringify({ pid: process.pid, started: new Date().toISOString() }));
+  return async () => { await handle.close(); await fs.unlink(LOCK).catch(() => {}); };
+}
+
+async function pendingUpdate() {
+  try {
+    const pending = JSON.parse(await fs.readFile(PENDING, 'utf8'));
+    if (pending.repository !== REPOSITORY || ![pending.commit, pending.parent].every(value => /^[a-f0-9]{40}$/.test(value)) || !Array.isArray(pending.files)) {
+      throw new Error('自动发布待传记录无效，请先检查本地 Git 状态。');
+    }
+    return pending;
+  } catch (error) { if (error.code === 'ENOENT') return null; throw error; }
+}
+
+async function remoteHead() {
+  const value = (await git(['ls-remote', '--exit-code', 'origin', 'refs/heads/main'])).trim().split(/\s+/)[0];
+  if (!/^[a-f0-9]{40}$/.test(value)) throw new Error('未能确认 flower 远程 main 的位置。');
+  return value;
+}
+
+async function savePending(value) {
+  const temp = `${PENDING}.${process.pid}.tmp`;
+  await fs.writeFile(temp, JSON.stringify(value));
+  await fs.rename(temp, PENDING);
+}
+
+async function verifyCommit(commit, parent, files, blobs) {
+  if ((await git(['rev-parse', `${commit}^`])).trim() !== parent) throw new Error('生成的提交父版本发生变化，已停止上传。');
+  const changed = splitPaths(await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', commit]));
+  if (changed.length !== files.length || changed.some(file => !files.includes(file))) throw new Error('生成的提交混入了其他文件，已停止上传。');
+  for (const file of files) {
+    if ((await git(['rev-parse', `${commit}:${file}`])).trim() !== blobs[file]) throw new Error('生成的提交内容与已检查的公开副本不一致，已停止上传。');
+  }
+}
+
+async function retryPending(pending, initialHead, config, configPath) {
+  if (initialHead !== pending.commit || (await git(['rev-parse', `${pending.commit}^`])).trim() !== pending.parent) {
+    throw new Error('待传提交与当前 main 不一致，自动更新暂停，请手动检查 Git 状态。');
+  }
+  const preview = await publish(config, { dryRun: true }); // Recheck opt-in, including a newly private/draft document.
+  if (preview.documents.some(item => item.action !== '无变化')) {
+    throw new Error('待传版本之后笔记又有修改，自动补传已暂停，避免把已删改的旧内容写入公开历史；请手动核对。');
+  }
+  const allowed = new Set(await collectPublicFiles(preview, config, configPath));
+  const changed = splitPaths(await git(['diff-tree', '--no-commit-id', '--name-only', '-r', '-z', pending.commit]));
+  if (!changed.length || changed.some(file => !allowed.has(file) || !pending.files.includes(file))) {
+    throw new Error('待传提交含当前公开清单之外的文件，自动更新暂停。');
+  }
+  if ((await git(['log', '-1', '--format=%s', pending.commit])).trim() !== 'Update selected SiYuan notes') {
+    throw new Error('待传提交不是公开笔记更新，自动更新暂停。');
+  }
+  const remote = await remoteHead();
+  if (remote !== pending.parent && remote !== pending.commit) throw new Error('远程 main 有其他更新，请先手动同步，脚本不会合并或强推。');
+  if (remote !== pending.commit) await git(['push', '--no-follow-tags', 'origin', `${pending.commit}:refs/heads/main`], { quiet: false });
+  await fs.unlink(PENDING);
+  state.pushed = true;
+  console.log('上次明确记录的公开笔记提交已上传；新的笔记变化会在下一次检查时处理。');
 }
 
 const git = (args, options = { quiet: true }) => run('git', args, options);
@@ -93,8 +164,8 @@ async function preflightGit() {
   if (splitPaths(await git(['diff', '--cached', '--name-only', '-z'])).length) {
     throw new Error('暂存区已经有更改。请先自行提交或取消暂存；脚本不会改动现有暂存内容。');
   }
-  const remote = (await git(['remote', 'get-url', 'origin'])).trim();
-  if (!/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)flowerkid-1\/flowerkid-1\.github\.io(?:\.git)?\/?$/i.test(remote)) {
+  const remotes = [...(await git(['remote', 'get-url', 'origin'])).trim().split(/\r?\n/), ...(await git(['remote', 'get-url', '--push', '--all', 'origin'])).trim().split(/\r?\n/)];
+  if (remotes.length !== 2 || remotes.some(remote => !/^(?:https:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)flowerkid-1\/flowerkid-1\.github\.io(?:\.git)?\/?$/i.test(remote))) {
     throw new Error('origin 不是 flower 的 GitHub 仓库，已停止上传。');
   }
   return (await git(['rev-parse', 'HEAD'])).trim();
@@ -150,20 +221,25 @@ function printPreview(report) {
 async function main() {
   const args = process.argv.slice(2);
   if (args.includes('--help') || args.includes('-h')) {
-    console.log('用法：node scripts/update-siyuan-flower.mjs [--config .qa/siyuan-publish.json] [--publish]\n默认只读取本机思源做预检查，不写出文章、不访问 GitHub。\n--publish 会导出清单中的内容，检查构建，提交并上传到公开的 flower 仓库。');
+    console.log('用法：node scripts/update-siyuan-flower.mjs [--config .qa/siyuan-publish.json] [--publish] [--auto]\n默认只读取本机思源做预检查，不写出文章、不访问 GitHub。\n--publish 上传明确选中的公开内容。--auto 仅上传本次生成或明确记录的待传提交，没有变化时跳过构建。');
     return;
   }
   let configPath = path.join(ROOT, '.qa/siyuan-publish.json');
   let shouldPublish = false;
+  let automatic = false;
   for (let index = 0; index < args.length; index++) {
     if (args[index] === '--publish') shouldPublish = true;
+    else if (args[index] === '--auto') automatic = true;
     else if (args[index] === '--config' && args[index + 1]) configPath = path.resolve(args[++index]);
     else throw new Error(`无法识别的参数：${args[index]}`);
   }
+  if (automatic && !shouldPublish) throw new Error('--auto 必须和 --publish 一起使用。');
   let config;
   try { config = JSON.parse((await fs.readFile(configPath, 'utf8')).replace(/^\uFEFF/, '')); }
   catch { throw new Error('未能读取 .qa/siyuan-publish.json，请先配置本机发布清单。'); }
 
+  const release = await acquireLock();
+  try {
   announce('预检查本机思源中的选定笔记');
   const preview = await publish(config, { dryRun: true });
   printPreview(preview);
@@ -172,9 +248,29 @@ async function main() {
     console.log('准备公开时使用 --publish，或双击桌面的“更新 flower 公开示例”快捷方式。');
     return;
   }
+  const pending = await pendingUpdate();
+  let initialHead;
+  if (automatic) {
+    initialHead = await preflightGit();
+    if ((await git(['status', '--porcelain', '-z'])).length) {
+      throw new Error('网站项目有未提交或未跟踪的修改，自动更新暂停，避免覆盖手工改动或忽略上次失败的导出；请先手动检查 Git 状态。');
+    }
+  }
+  if (automatic && !pending && preview.documents.every(item => item.action === '无变化')) {
+    console.log('公开内容没有变化：跳过构建、提交和联网推送。');
+    return;
+  }
   console.log('\n已指定 --publish：下面会把清单中的笔记与引用附件上传到公开网站。');
   announce('检查 main 分支、暂存区和上传目标');
-  const initialHead = await preflightGit();
+  initialHead ??= await preflightGit();
+  if (pending) {
+    announce('重试明确记录的公开笔记提交');
+    await retryPending(pending, initialHead, config, configPath);
+    return;
+  }
+  if (automatic && await remoteHead() !== initialHead) {
+    throw new Error('本地 main 与远程不一致，自动更新暂停，避免上传其他本地提交；请先手动同步。');
+  }
 
   announce('导出选定笔记到本机公开副本');
   const report = await publish(config);
@@ -185,6 +281,9 @@ async function main() {
   await run(process.execPath, [ASTRO, 'check']);
   announce('构建公开网站');
   await run(process.execPath, [ASTRO, 'build']);
+
+  const finalPreview = await publish(config, { dryRun: true });
+  if (finalPreview.documents.some(item => item.action !== '无变化')) throw new Error('构建期间笔记又有编辑，本次暂缓上传，等待下次检查。');
 
   announce('仅暂存本次选定文章与实际引用的附件');
   await assertMainAndNoOperation();
@@ -200,17 +299,28 @@ async function main() {
   if (staged.some(file => !allowed.has(file))) throw new Error('暂存区出现了本次清单之外的内容，已停止，请自行检查暂存区。');
   await git(['diff', '--cached', '--check'], { quiet: false });
   if (staged.length) {
+    const blobs = Object.fromEntries(await Promise.all(staged.map(async file => [file, (await git(['hash-object', '--', file])).trim()])));
     announce('提交本次公开笔记更新');
     await assertMainAndNoOperation();
     await git(['commit', '-m', 'Update selected SiYuan notes'], { quiet: false });
     state.committed = true;
+    state.commitSha = (await git(['rev-parse', 'HEAD'])).trim();
+    await verifyCommit(state.commitSha, initialHead, staged, blobs);
+    if (automatic) await savePending({ repository: REPOSITORY, parent: initialHead, commit: state.commitSha, files: staged });
   } else {
     console.log('公开副本没有变化，不创建新提交；仍检查推送已有本地提交，以便重试先前失败的上传。');
   }
+  if (automatic && !state.committed) {
+    console.log('本次没有生成公开内容提交，跳过推送。');
+    return;
+  }
   announce('推送到 flower 的公开 GitHub 仓库');
-  await git(['push', 'origin', 'main'], { quiet: false });
+  const target = state.commitSha || initialHead;
+  await git(['push', '--no-follow-tags', 'origin', `${target}:refs/heads/main`], { quiet: false });
   state.pushed = true;
+  if (automatic) await fs.unlink(PENDING).catch(error => { if (error.code !== 'ENOENT') throw error; });
   console.log(`\n上传完成。GitHub 会自动运行部署，网站更新以 Actions 成功为准。\n部署进度：${ACTIONS}\n网站：${WEBSITE}`);
+  } finally { await release(); }
 }
 
 main().catch(error => {
